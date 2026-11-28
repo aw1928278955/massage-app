@@ -244,7 +244,7 @@ tr.none td { color: var(--mute); text-align: left; }
   </section>
 
   <section class="panel">
-    <div class="card-head"><h2>課程紀錄</h2><span class="muted small" id="listMeta"></span></div>
+    <div class="card-head"><h2>課程紀錄</h2><span style="display:flex;align-items:center;gap:8px;min-width:0"><span class="muted small" id="listMeta"></span><button type="button" class="mini" id="btnListMode">總覽</button></span></div>
     <div class="list" id="list"></div>
   </section>
 
@@ -656,10 +656,40 @@ function netPay(c, st, ins, health, welfare) {
     $('#mBar').setAttribute('aria-valuenow', (c.mins / 60).toFixed(1));
   }
 
+  var listMode = 'day';
+  /* 課程項目加總：分類依 腳→身體→其他，分類內依課堂時間由短到長（同時間照抽成表順序） */
+  function itemSummaryHtml(rows, withTotal) {
+    var groups = {}, order = {};
+    state.items.forEach(function (i, n) { order[i.id] = n; });
+    rows.forEach(function (x) {
+      var cat = x.item && x.item.cat ? x.item.cat : '其他', g = (groups[cat] = groups[cat] || {});
+      var e = (g[x.name] = g[x.name] || {name: x.name, unit: x.unitMin, ord: order[x.rec.itemId] != null ? order[x.rec.itemId] : 9999, qty: 0, mins: 0, amt: 0});
+      e.qty += x.rec.qty; e.mins += x.mins; e.amt += x.amt;
+    });
+    var h = '', tq = 0, ta = 0, tm = 0;
+    CATS.concat(Object.keys(groups).filter(function (z) { return CATS.indexOf(z) < 0; })).forEach(function (cat) {
+      if (!groups[cat]) return;
+      var arr = Object.keys(groups[cat]).map(function (n) { return groups[cat][n]; });
+      arr.sort(function (a, b) { return a.unit - b.unit || a.ord - b.ord || (a.name < b.name ? -1 : 1); });
+      var q = 0, a = 0;
+      arr.forEach(function (e) { q += e.qty; a += e.amt; });
+      tq += q; ta += a;
+      h += '<div class="hv-sec"><span>' + esc(cat) + '（' + q + ' 堂）</span><span>' + money(r2(a)) + '</span></div>';
+      arr.forEach(function (e) {
+        tm += e.mins;
+        h += '<div class="hv-row"><span>' + esc(e.name) + ' × ' + e.qty + ' 堂<span class="muted small">・' + dur(e.mins) + '</span></span><span>' + money(r2(e.amt)) + '</span></div>';
+      });
+    });
+    if (withTotal) h += '<div class="hv-sec"><span>合計（' + tq + ' 堂・' + dur(tm) + '）</span><span>' + money(r2(ta)) + '</span></div>';
+    return h;
+  }
+
   function renderList() {
     var k = viewKey(), pd = periodData(k), c = calc(pd.records);
     $('#listMeta').textContent = periodLabel(k) + '・' + pd.records.length + ' 筆・' + c.qty + ' 堂' + (pd.settled ? '・已封存' : '');
+    $('#btnListMode').textContent = listMode === 'sum' ? '依日期' : '總覽';
     if (!pd.records.length) { $('#list').innerHTML = '<div class="empty"><b>這一期還沒有紀錄</b>在上方新增第一筆課程。</div>'; return; }
+    if (listMode === 'sum') { $('#list').innerHTML = itemSummaryHtml(c.rows, true); return; }
     var days = {};
     c.rows.forEach(function (x) { (days[x.rec.date] = days[x.rec.date] || []).push(x); });
     var h = '';
@@ -729,20 +759,7 @@ function netPay(c, st, ins, health, welfare) {
       h += '<div class="hv-row sub"><span>總堂數</span><span>' + c.qty + ' 堂</span></div>';
       h += '<div class="hv-row sub"><span>總時數</span><span>' + dur(c.mins) + '</span></div>';
       h += '<div class="hv-row sub"><span>結算</span><span>' + fmtDate(new Date(o.s.at)) + (o.s.auto ? ' 自動' : ' 手動') + '</span></div>';
-      var groups = {};
-      c.rows.forEach(function (x) {
-        var cat = x.item && x.item.cat ? x.item.cat : '其他', g = (groups[cat] = groups[cat] || {}), e = (g[x.name] = g[x.name] || {qty: 0, mins: 0, amt: 0});
-        e.qty += x.rec.qty; e.mins += x.mins; e.amt += x.amt;
-      });
-      CATS.concat(Object.keys(groups).filter(function (z) { return CATS.indexOf(z) < 0; })).forEach(function (cat) {
-        var g = groups[cat]; if (!g) return;
-        var names = Object.keys(g), q = 0, a = 0;
-        names.forEach(function (n) { q += g[n].qty; a += g[n].amt; });
-        h += '<div class="hv-sec"><span>' + esc(cat) + '（' + q + ' 堂）</span><span>' + money(r2(a)) + '</span></div>';
-        names.forEach(function (n) {
-          h += '<div class="hv-row"><span>' + esc(n) + ' × ' + g[n].qty + ' 堂<span class="muted small">・' + dur(g[n].mins) + '</span></span><span>' + money(r2(g[n].amt)) + '</span></div>';
-        });
-      });
+      h += itemSummaryHtml(c.rows, false);
     } else {
       var days = {};
       c.rows.forEach(function (x) { (days[x.rec.date] = days[x.rec.date] || []).push(x); });
@@ -1034,6 +1051,7 @@ function netPay(c, st, ins, health, welfare) {
     $('#hist').addEventListener('click', function (e) {
       var h = e.target.closest('[data-hist]'); if (h) openHistView(h.dataset.hist);
     });
+    $('#btnListMode').addEventListener('click', function () { listMode = listMode === 'sum' ? 'day' : 'sum'; renderList(); });
     $('#hvClose').addEventListener('click', function () { $('#histVeil').hidden = true; });
     $('#histVeil').addEventListener('click', function (e) {
       if (e.target === this) { this.hidden = true; return; }
